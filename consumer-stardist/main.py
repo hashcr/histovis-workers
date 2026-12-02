@@ -8,6 +8,7 @@ _installed.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(_installed))
 
 import asyncio
+import contextlib
 import logging
 import logging.handlers
 from contextlib import asynccontextmanager
@@ -37,13 +38,28 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+async def _run_consumer_forever() -> None:
+    while True:
+        try:
+            await start_consumer()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error("Consumer loop exited unexpectedly: %s — retrying in 5s", e)
+            await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logging.info("Starting consumer-stardist")
     load_model_async()
-    asyncio.create_task(start_consumer())
+    consumer_task = asyncio.create_task(_run_consumer_forever())
+    app.state.consumer_task = consumer_task
     logger.info("Lifespan yield reached")
     yield
+    consumer_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await consumer_task
     logger.info("Stopping consumer-stardist")
 
 app = FastAPI(lifespan=lifespan)

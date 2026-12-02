@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import io
 import logging
 import logging.handlers
@@ -50,11 +51,15 @@ async def lifespan(app: FastAPI):
     logger.info("Connecting to RabbitMQ at %s", settings.rabbitmq_host)
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     app.state.rabbitmq = connection
-    asyncio.create_task(start_consumer(connection))
+    consumer_task = asyncio.create_task(start_consumer(connection))
+    app.state.consumer_task = consumer_task
     logger.info("RabbitMQ connected — queue: %s", settings.rabbitmq_queue)
 
     yield
 
+    consumer_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await consumer_task
     await connection.close()
     logger.info("Stopping consumer-tileserver")
 
